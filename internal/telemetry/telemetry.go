@@ -85,6 +85,17 @@ func TraceAgentResult(span trace.Span, params TraceAgentResultParams) {
 	recordErrorAndStatus(span, params.Error)
 }
 
+// StartCallLLMSpan starts a new call_llm span that wraps the entire LLM call
+// including before/after model callbacks and generate_content.
+func StartCallLLMSpan(ctx context.Context) (context.Context, trace.Span) {
+	return tracer.Start(ctx, "call_llm")
+}
+
+// TraceCallLLMResult records the result of the call_llm operation.
+func TraceCallLLMResult(span trace.Span, err error) {
+	recordErrorAndStatus(span, err)
+}
+
 // StartGenerateContentSpanParams contains parameters for [StartGenerateContentSpan].
 type StartGenerateContentSpanParams struct {
 	// ModelName is the name of the model being used for generation.

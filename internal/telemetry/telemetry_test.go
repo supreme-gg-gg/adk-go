@@ -371,6 +371,91 @@ func TestExecuteTool(t *testing.T) {
 	}
 }
 
+func TestCallLLM(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantName   string
+		wantStatus codes.Code
+	}{
+		{
+			name:       "Success",
+			err:        nil,
+			wantName:   "call_llm",
+			wantStatus: codes.Unset,
+		},
+		{
+			name:       "Error",
+			err:        errTest,
+			wantName:   "call_llm",
+			wantStatus: codes.Error,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			exporter := setupTestTracer(t)
+			ctx := t.Context()
+
+			_, span := StartCallLLMSpan(ctx)
+			TraceCallLLMResult(span, tc.err)
+			span.End()
+
+			spans := exporter.GetSpans()
+			if len(spans) != 1 {
+				t.Fatalf("expected 1 span, got %d", len(spans))
+			}
+			gotSpan := spans[0]
+
+			if gotSpan.Name != tc.wantName {
+				t.Errorf("expected span name %q, got %q", tc.wantName, gotSpan.Name)
+			}
+			if gotSpan.Status.Code != tc.wantStatus {
+				t.Errorf("expected status %v, got %v", tc.wantStatus, gotSpan.Status.Code)
+			}
+			if tc.err != nil {
+				if gotSpan.Status.Description != tc.err.Error() {
+					t.Errorf("expected status description %q, got %q", tc.err.Error(), gotSpan.Status.Description)
+				}
+			}
+		})
+	}
+}
+
+func TestCallLLM_IsParentOfGenerateContent(t *testing.T) {
+	exporter := setupTestTracer(t)
+	ctx := t.Context()
+
+	ctx, callLLMSpan := StartCallLLMSpan(ctx)
+	_, genContentSpan := StartGenerateContentSpan(ctx, StartGenerateContentSpanParams{
+		ModelName:    "test-model",
+		InvocationID: "test-invocation",
+	})
+	genContentSpan.End()
+	callLLMSpan.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("expected 2 spans, got %d", len(spans))
+	}
+
+	// spans[0] is generate_content (ended first), spans[1] is call_llm
+	genSpan := spans[0]
+	llmSpan := spans[1]
+
+	if genSpan.Name != "generate_content test-model" {
+		t.Errorf("expected first span to be generate_content, got %q", genSpan.Name)
+	}
+	if llmSpan.Name != "call_llm" {
+		t.Errorf("expected second span to be call_llm, got %q", llmSpan.Name)
+	}
+
+	// Verify parent-child relationship: generate_content's parent should be call_llm
+	if genSpan.Parent.SpanID() != llmSpan.SpanContext.SpanID() {
+		t.Errorf("generate_content span should be a child of call_llm span")
+	}
+}
+
 func setupTestTracer(t *testing.T) *tracetest.InMemoryExporter {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()

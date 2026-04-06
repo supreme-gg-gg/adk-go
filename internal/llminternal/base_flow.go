@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/genai"
 
 	"google.golang.org/adk/agent"
@@ -294,6 +295,13 @@ func newResponseWithEventID(resp *model.LLMResponse) *responseWithEventID {
 
 func (f *Flow) callLLM(ctx agent.InvocationContext, req *model.LLMRequest, stateDelta map[string]any, artifactDelta map[string]int64) iter.Seq2[*responseWithEventID, error] {
 	return func(yield func(*responseWithEventID, error) bool) {
+		spanCtx, span := telemetry.StartCallLLMSpan(ctx)
+		ctx = ctx.WithContext(spanCtx)
+		yield, endSpan := telemetry.WrapYield(span, yield, func(span trace.Span, _ *responseWithEventID, err error) {
+			telemetry.TraceCallLLMResult(span, err)
+		})
+		defer endSpan()
+
 		pluginManager := pluginManagerFromContext(ctx)
 		if pluginManager != nil {
 			cctx := icontext.NewCallbackContextWithDelta(ctx, stateDelta, artifactDelta)
